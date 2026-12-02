@@ -462,7 +462,7 @@
   // 词云上的店数：先是扫描时认出的数量，点开某道菜专门搜过之后换成那次搜到的数量
   function countText(name) {
     const real = scan.dishCache && scan.dishCache.get(name);
-    if (real) return real.total + (real.more ? '+' : '');
+    if (real) return String(real.total);
     return String((scan.byDish.get(name) || []).length);
   }
   function updateWordCount(name) {
@@ -539,7 +539,15 @@
         node.style.fontSize = size + 'px';
         if (inGroup() && group.vetoes.has(d.name)) node.classList.add('veto');
         if (!inGroup() && tried().has(d.name)) node.classList.add('seen');
-        if (place(node, small ? 6 : 10)) cloudWords.set(d.name, node);
+        // 放不下就缩小字号再试，菜少、字大的时候也不会有菜被漏掉
+        let fs = size;
+        let ok = place(node, small ? 6 : 10);
+        while (!ok && fs > minS * 0.7) {
+          fs = Math.round(fs * 0.8);
+          node.style.fontSize = fs + 'px';
+          ok = place(node, small ? 6 : 10);
+        }
+        if (ok) cloudWords.set(d.name, node);
       });
 
     // 用小 emoji 把空白填满，看起来更"满"
@@ -769,18 +777,25 @@
     return isFinite(n) && n > 0 ? n : null;
   }
 
-  // 一家店最像哪几道菜：店名里出现菜名关键词最准，其次是连锁店名等匹配词，最后才看高德的分类
-  function bestDishes(p, dishes) {
+  // 一家店最像哪几道菜：店名里直接写着菜名最准，其次是高德标的菜系，再其次是连锁店名、泛泛的匹配词
+  function dishScore(p, d) {
     const name = field(p.name);
     const type = field(p.type);
+    let score = 0;
+    const main = [d.kw, d.name].filter(Boolean);
+    for (const k of main) if (name.includes(k)) score = Math.max(score, 20 + k.length);
+    for (const k of d.match || []) if (name.includes(k)) score = Math.max(score, 10 + k.length);
+    // 高德自己标的菜系（如「湖南菜(湘菜)」「火锅店」）比店名里的泛泛词（小炒、私房菜）更可信，
+    // 但比不过店名里直接写着的菜名
+    for (const k of [...main, ...(d.match || [])]) if (type.includes(k)) score = Math.max(score, 15 + k.length / 10);
+    return score;
+  }
+
+  function bestDishes(p, dishes) {
     let best = 0;
     let hits = [];
     for (const d of dishes) {
-      let score = 0;
-      const main = [d.kw, d.name].filter(Boolean);
-      for (const k of main) if (name.includes(k)) score = Math.max(score, 20 + k.length);
-      for (const k of d.match || []) if (name.includes(k)) score = Math.max(score, 10 + k.length);
-      if (!score) for (const k of [...main, ...(d.match || [])]) if (type.includes(k)) score = Math.max(score, 1 + k.length / 10);
+      const score = dishScore(p, d);
       if (!score) continue;
       if (score > best) { best = score; hits = [d]; } else if (score === best) hits.push(d);
     }
@@ -1073,17 +1088,22 @@
     let more = false;
     try {
       const r = await keywordNearby(dish.kw || dish.name, scan.loc.center, scan.radius);
-      // 高德按关键词搜会带出一些不相干的店（比如搜火锅出来烧烤），只留下归类后确实属于这道菜的
-      const dishes = allDishes();
+      // 高德按关键词搜会带出一些不相干的店（比如搜火锅出来烧烤），只留下店名或高德分类确实沾边的。
+      // 这里不要求「最像」：店名叫「XX小炒黄牛肉」、高德分类是「湖南菜(湘菜)」的，也算湘菜
       const seen = new Set(pois.map((p) => p.id));
+      let related = 0;
       r.pois.forEach((p) => {
-        if (!p || !p.location || seen.has(p.id)) return;
-        if (!bestDishes(p, dishes).some((d) => d.name === dish.name)) return;
+        if (!p || !p.location || !dishScore(p, dish)) return;
+        related++;
+        if (seen.has(p.id)) return;
         seen.add(p.id);
         pois.push(p);
       });
-      total = pois.length;
-      more = r.count > r.pois.length; // 高德还有下一页，实际比这里看到的更多
+      // 高德一次最多给 50 家；还有更多页时，按这一页里相关店的比例估算范围内一共多少家
+      more = r.count > r.pois.length;
+      total = more && r.pois.length
+        ? Math.max(pois.length, Math.round(r.count * related / r.pois.length))
+        : pois.length;
     } catch { /* 专门搜失败（额度、网络），就用扫描时认出来的那几家 */ }
     pois.sort((a, b) => (Number(a.distance) || 0) - (Number(b.distance) || 0));
     const found = { pois, total, more };
@@ -1170,7 +1190,7 @@
     const left = run.shops.length - run.idx - 1;
     const parts = [];
     const total = run.shops.total || run.shops.length;
-    parts.push(fmtDist(scan.radius) + '内' + (run.shops.more ? '至少 ' : '共 ') + total + ' 家' + run.dish.name);
+    parts.push(fmtDist(scan.radius) + '内' + (run.shops.more ? '约 ' : '共 ') + total + ' 家' + run.dish.name);
     if (run.shops.excluded) parts.push('排除了 ' + run.shops.excluded + ' 家评分低的');
     if (run.shops.overBudget > 0) parts.push(run.shops.overBudget + ' 家超过人均 ¥' + state.budget + '，没推荐');
     if (run.shops.overBudget === -1) parts.push('附近这类店都超过人均 ¥' + state.budget + '，先给你看最合适的');
