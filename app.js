@@ -736,9 +736,9 @@
   }
 
   // 按菜名搜附近的店（一页 50 家，离你近的在前），同时拿到范围内一共有多少家
-  function keywordNearby(keyword, center, radius) {
+  function keywordNearby(keyword, center, radius, type) {
     return new Promise((resolve, reject) => {
-      const ps = new AMap.PlaceSearch({ type: '餐饮服务', pageSize: 50, pageIndex: 1, extensions: 'all' });
+      const ps = new AMap.PlaceSearch({ type: type || '餐饮服务', pageSize: 50, pageIndex: 1, extensions: 'all' });
       ps.searchNearBy(keyword, center, radius, (status, result) => {
         if (status === 'complete') {
           const list = (result.poiList && result.poiList.pois) || [];
@@ -777,7 +777,8 @@
     return isFinite(n) && n > 0 ? n : null;
   }
 
-  // 一家店最像哪几道菜：店名里直接写着菜名最准，其次是高德标的菜系，再其次是连锁店名、泛泛的匹配词
+  // 一家店最像哪几道菜：先按高德自己的分类（菜系类）；高德只标了「中餐厅」「快餐厅」这类笼统分类的，
+  // 再按店名里的菜名、连锁店名认（螺蛳粉、黄焖鸡这些高德没有单独分类）
   function dishScore(p, d) {
     const name = field(p.name);
     const type = field(p.type);
@@ -785,8 +786,9 @@
     const main = [d.kw, d.name].filter(Boolean);
     for (const k of main) if (name.includes(k)) score = Math.max(score, 20 + k.length);
     for (const k of d.match || []) if (name.includes(k)) score = Math.max(score, 10 + k.length);
-    // 高德自己标的菜系（如「湖南菜(湘菜)」「火锅店」）比店名里的泛泛词（小炒、私房菜）更可信，
-    // 但比不过店名里直接写着的菜名
+    // 高德自己标的分类（如「湖南菜(湘菜)」「火锅店」）对得上这道菜对应的高德分类，最可信
+    if (d.amap && d.amap.split('|').some((t) => type.includes(t))) score = Math.max(score, 40);
+    // 分类里出现菜名关键词，也比店名里的泛泛词（小炒、私房菜）可信，但比不过店名里直接写着的菜名
     for (const k of [...main, ...(d.match || [])]) if (type.includes(k)) score = Math.max(score, 15 + k.length / 10);
     return score;
   }
@@ -1086,6 +1088,21 @@
     let pois = [...sample];
     let total = sample.length;
     let more = false;
+    // 菜系类直接按高德的分类搜：高德会告诉我们范围内这一类一共多少家，数是准的
+    if (dish.amap) {
+      try {
+        const r = await keywordNearby('', scan.loc.center, scan.radius, dish.amap);
+        if (r.pois.length) {
+          const seen = new Set(pois.map((p) => p.id));
+          r.pois.forEach((p) => { if (p && p.location && !seen.has(p.id)) { seen.add(p.id); pois.push(p); } });
+          pois.sort((a, b) => (Number(a.distance) || 0) - (Number(b.distance) || 0));
+          const exact = { pois, total: Math.max(r.count, pois.length), more: false };
+          if (scan.dishCache) scan.dishCache.set(dish.name, exact);
+          updateWordCount(dish.name);
+          return exact;
+        }
+      } catch { /* 按分类搜失败，下面再按菜名搜一次 */ }
+    }
     try {
       const r = await keywordNearby(dish.kw || dish.name, scan.loc.center, scan.radius);
       // 高德按关键词搜会带出一些不相干的店（比如搜火锅出来烧烤），只留下店名或高德分类确实沾边的。
