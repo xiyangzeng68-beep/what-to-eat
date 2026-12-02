@@ -129,7 +129,9 @@
     const custom = state.custom
       .filter((n) => !names.has(n))
       .map((name) => ({ name, emoji: '⭐', cat: '我加的', kw: name, match: [] }));
-    return [...base, ...custom];
+    // 扫描时遇到这张表里没有的高德分类，也按高德的名字加进来
+    const extra = (scan.extraCats || []).filter((d) => !names.has(d.name));
+    return [...base, ...extra, ...custom];
   }
 
   // 词云里显示的菜：扫描成功时只要附近有店的；划掉的、换掉的不显示
@@ -463,6 +465,7 @@
   function countText(name) {
     const real = scan.dishCache && scan.dishCache.get(name);
     if (real) return String(real.total);
+    if (scan.liveCounts) return ''; // 还没数完的先不显示，免得先显示 4、点进去又变成 80
     return String((scan.byDish.get(name) || []).length);
   }
   function updateWordCount(name) {
@@ -777,46 +780,42 @@
     return isFinite(n) && n > 0 ? n : null;
   }
 
-  // 一家店最像哪几道菜：先按高德自己的分类（菜系类）；高德只标了「中餐厅」「快餐厅」这类笼统分类的，
-  // 再按店名里的菜名、连锁店名认（螺蛳粉、黄焖鸡这些高德没有单独分类）
-  function dishScore(p, d) {
-    const name = field(p.name);
-    const type = field(p.type);
-    let score = 0;
-    const main = [d.kw, d.name].filter(Boolean);
-    for (const k of main) if (name.includes(k)) score = Math.max(score, 20 + k.length);
-    for (const k of d.match || []) if (name.includes(k)) score = Math.max(score, 10 + k.length);
-    // 高德自己标的分类（如「湖南菜(湘菜)」「火锅店」）对得上这道菜对应的高德分类，最可信
-    if (d.amap && d.amap.split('|').some((t) => type.includes(t))) score = Math.max(score, 40);
-    // 分类里出现菜名关键词，也比店名里的泛泛词（小炒、私房菜）可信，但比不过店名里直接写着的菜名
-    for (const k of [...main, ...(d.match || [])]) if (type.includes(k)) score = Math.max(score, 15 + k.length / 10);
-    return score;
+  // 一家店属于哪一类：只看高德给这家店标的分类，不按店名猜。
+  // 高德的分类形如「餐饮服务;中餐厅;湖南菜(湘菜)」；中餐厅、外国餐厅下面按第三级（具体菜系）分，
+  // 其他（快餐厅、甜品店……）按第二级分；快餐厅下面的第三级多是连锁品牌名，统一算「快餐厅」，只有茶餐厅单独一类
+  function amapCategory(p) {
+    const parts = field(p.type).split('|')[0].split(';').map((x) => x.trim());
+    if (parts[0] !== '餐饮服务' || !parts[1]) return '';
+    const [, l2, l3] = parts;
+    if ((l2 === '中餐厅' || l2 === '外国餐厅') && l3 && l3 !== l2) return l3;
+    if (l3 === '茶餐厅') return '茶餐厅';
+    return l2;
   }
 
-  function bestDishes(p, dishes) {
-    let best = 0;
-    let hits = [];
-    for (const d of dishes) {
-      const score = dishScore(p, d);
-      if (!score) continue;
-      if (score > best) { best = score; hits = [d]; } else if (score === best) hits.push(d);
+  // 高德分类 → 词云里的一类；表里没有的，用高德的名字现做一类
+  function categoryFor(amap) {
+    if (!amap) return null;
+    const known = allDishes().find((d) => d.amap === amap);
+    if (known) return known;
+    const name = amap.replace(/\(.*?\)/g, '').replace(/菜品餐厅$|风味$/, '菜').replace('/', '') || amap;
+    let extra = (scan.extraCats || []).find((d) => d.amap === amap);
+    if (!extra) {
+      extra = { name, emoji: '🍽️', cat: '其他', amap, kw: name, pop: 1, desc: '' };
+      scan.extraCats = [...(scan.extraCats || []), extra];
     }
-    return hits;
+    return extra;
   }
 
-  // 把附近的店归到菜里：每家店只归到最像的那一类，不会一家川味火锅同时算进川菜和火锅
+  // 把附近的店按高德分类归好
   function classify(pois) {
-    const dishes = allDishes();
     const byDish = new Map();
     let matched = 0;
     for (const p of pois) {
-      const hits = bestDishes(p, dishes);
-      if (!hits.length) continue;
+      const d = categoryFor(amapCategory(p));
+      if (!d) continue;
       matched++;
-      for (const d of hits) {
-        if (!byDish.has(d.name)) byDish.set(d.name, []);
-        byDish.get(d.name).push(p);
-      }
+      if (!byDish.has(d.name)) byDish.set(d.name, []);
+      byDish.get(d.name).push(p);
     }
     return { byDish, matched };
   }
@@ -850,6 +849,7 @@
 
     try {
       let loc, radius, pois, result;
+      scan.extraCats = []; // 这次扫描遇到的、表里没有的高德分类
       if (cached) {
         ({ loc, radius, pois } = cached);
         result = classify(pois);
@@ -872,7 +872,11 @@
         scanCache = { key: cacheKey, t: Date.now(), loc, radius, pois };
       }
 
-      Object.assign(scan, { loc, radius, total: pois.length, byDish: result.byDish, dishCache: new Map() });
+      // 每类的真实店数也跟着扫描结果缓存 10 分钟，来回切换不用重新数
+      const dishCache = (cached && cached.dishCache) || new Map();
+      if (scanCache && scanCache.key === cacheKey) scanCache.dishCache = dishCache;
+      Object.assign(scan, { loc, radius, total: pois.length, byDish: result.byDish, dishCache, pending: new Map(),
+        liveCounts: !shared, token: (scan.token || 0) + 1 });
       // 高德按距离返回，扫到的只是离你最近的一批店；如实说明覆盖到多远
       const farthest = Math.max(0, ...pois.map((p) => Number(p.distance) || 0));
       if (!result.byDish.size) {
@@ -882,7 +886,7 @@
         scan.status = 'done';
         setScanInfo((loc.approx ? '没拿到精确位置，按「' + (loc.city || '所在城市') + '」中心估算 · ' : '')
           + '按离你最近的 ' + pois.length + ' 家餐厅（约 ' + fmtDist(farthest || radius) + '内）分出 ' + result.byDish.size + ' 类'
-          + ' · 数字是认出的店数，点菜名会再搜一遍、更新成准确的数'
+          + (shared ? ' · 数字是认出的店数，点菜名会再搜一遍、更新成准确的数' : ' · 正在逐个统计每类附近有几家')
           + (shared && !cached ? ' · 今天还能扫 ' + Math.max(0, dailyLimit(cfg) - scansUsed()) + ' 次' : ''));
       }
     } catch (err) {
@@ -895,6 +899,32 @@
     } finally {
       renderStage();
       if (state.mode === 'out') layoutCloud();
+      if (scan.status === 'done' && scan.liveCounts) countAll(scan.token);
+    }
+  }
+
+  // 扫描完后，把词云里每一类在范围内有几家逐个数出来（每类搜一次），数字一个个出现。
+  // 字大的先数；同时最多 3 个请求；重新扫描了就停下；遇到额度、网络问题也停下，没数到的就先不显示数字
+  async function countAll(token) {
+    const names = [...cloudWords.entries()]
+      .sort((a, b) => parseFloat(b[1].style.fontSize) - parseFloat(a[1].style.fontSize))
+      .map(([name]) => name);
+    const dishes = allDishes();
+    let i = 0;
+    let stop = false;
+    const worker = async () => {
+      while (!stop && i < names.length) {
+        const name = names[i++];
+        const dish = dishes.find((d) => d.name === name);
+        if (!dish || scan.dishCache.has(dish.name)) continue;
+        if (token !== scan.token || scan.status !== 'done') { stop = true; return; }
+        const found = await searchDishNearby(dish);
+        if (found.failed) stop = true;
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    if (token === scan.token && scan.status === 'done' && !stop) {
+      setScanInfo(scan.info.text.replace(' · 正在逐个统计每类附近有几家', ' · 数字是 ' + fmtDist(scan.radius) + '内这一类的店数'));
     }
   }
 
@@ -1082,8 +1112,16 @@
   }
 
   // 扫描只拿到离你最近的一批店，选中一道菜后，再按菜名在整个范围里专门搜一次，店数才准
-  async function searchDishNearby(dish) {
-    if (scan.dishCache && scan.dishCache.has(dish.name)) return scan.dishCache.get(dish.name);
+  function searchDishNearby(dish) {
+    if (scan.dishCache && scan.dishCache.has(dish.name)) return Promise.resolve(scan.dishCache.get(dish.name));
+    // 后台正在数这一类时用户刚好点了它，就等同一个请求，不重复搜
+    if (scan.pending && scan.pending.has(dish.name)) return scan.pending.get(dish.name);
+    const job = searchDishNearbyNow(dish).finally(() => scan.pending && scan.pending.delete(dish.name));
+    if (scan.pending) scan.pending.set(dish.name, job);
+    return job;
+  }
+
+  async function searchDishNearbyNow(dish) {
     const sample = scan.byDish.get(dish.name) || [];
     let pois = [...sample];
     let total = sample.length;
@@ -1093,10 +1131,21 @@
       try {
         const r = await keywordNearby('', scan.loc.center, scan.radius, dish.amap);
         if (r.pois.length) {
+          // 按「中餐厅」这种大类搜，高德会把下面的川菜、湘菜也带出来；只留下确实归在这一类的，
+          // 混了别的类时，按这一页的比例估算总数
           const seen = new Set(pois.map((p) => p.id));
-          r.pois.forEach((p) => { if (p && p.location && !seen.has(p.id)) { seen.add(p.id); pois.push(p); } });
+          let own = 0;
+          r.pois.forEach((p) => {
+            if (!p || !p.location) return;
+            const c = categoryFor(amapCategory(p));
+            if (c && c.name !== dish.name) return;
+            own++;
+            if (!seen.has(p.id)) { seen.add(p.id); pois.push(p); }
+          });
           pois.sort((a, b) => (Number(a.distance) || 0) - (Number(b.distance) || 0));
-          const exact = { pois, total: Math.max(r.count, pois.length), more: false };
+          const mixed = own < r.pois.length;
+          const total = mixed ? Math.max(pois.length, Math.round(r.count * own / r.pois.length)) : Math.max(r.count, pois.length);
+          const exact = { pois, total, more: mixed && r.count > r.pois.length };
           if (scan.dishCache) scan.dishCache.set(dish.name, exact);
           updateWordCount(dish.name);
           return exact;
@@ -1110,7 +1159,9 @@
       const seen = new Set(pois.map((p) => p.id));
       let related = 0;
       r.pois.forEach((p) => {
-        if (!p || !p.location || !dishScore(p, dish)) return;
+        if (!p || !p.location) return;
+        const c = categoryFor(amapCategory(p));
+        if (dish.amap && (!c || c.name !== dish.name)) return;
         related++;
         if (seen.has(p.id)) return;
         seen.add(p.id);
@@ -1121,7 +1172,11 @@
       total = more && r.pois.length
         ? Math.max(pois.length, Math.round(r.count * related / r.pois.length))
         : pois.length;
-    } catch { /* 专门搜失败（额度、网络），就用扫描时认出来的那几家 */ }
+    } catch {
+      // 专门搜失败（额度、网络），这次就用扫描时认出来的那几家，不记进缓存，下次点还会再试
+      pois.sort((a, b) => (Number(a.distance) || 0) - (Number(b.distance) || 0));
+      return { pois, total, more, failed: true };
+    }
     pois.sort((a, b) => (Number(a.distance) || 0) - (Number(b.distance) || 0));
     const found = { pois, total, more };
     if (scan.dishCache) scan.dishCache.set(dish.name, found);

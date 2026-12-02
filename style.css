@@ -1075,3 +1075,9 @@ footer .contact a { color: inherit; }
   font-weight: 600;
 }
 .stage .hero .back-btn:hover { filter: brightness(.96); }
+
+/* 词云上的店数：数出来之前不占位，数出来时轻轻冒出来 */
+.word .cnt:empty { display: none; }
+.word .cnt { animation: cnt-in .3s ease; }
+@keyframes cnt-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .word .cnt { animation: none; } }
