@@ -605,6 +605,11 @@
   }
 
   function showResult() {
+    // 结果卡片算二级页面：记一条历史，手机侧滑返回、浏览器返回键都能回到词云
+    if (!run.resultPushed) {
+      history.pushState({ result: true }, '');
+      run.resultPushed = true;
+    }
     $('hero').hidden = false;
     $('stage').classList.add('has-result');
   }
@@ -617,6 +622,8 @@
 
   function closeResultView() {
     if (run.busy) return;
+    // 不是从返回键关的（比如切标签、点空白），也把那条历史退掉，免得之后要多按一次返回
+    if (run.resultPushed) { run.resultPushed = false; history.back(); }
     $('hero').hidden = true;
     $('stage').classList.remove('has-result');
     cloudWords.forEach((n) => n.classList.remove('chosen'));
@@ -2005,7 +2012,10 @@
       if (cook.pushed) history.back(); // 触发 popstate，在那里退出
       else exitCook();
     });
-    window.addEventListener('popstate', () => { if (cook.open) exitCook(); });
+    window.addEventListener('popstate', () => {
+      if (cook.open) { exitCook(); return; }
+      if (run.resultPushed) { run.resultPushed = false; closeResult(); }
+    });
     document.addEventListener('visibilitychange', () => {
       if (cook.open && !document.hidden) keepAwake(); // 切回来时重新申请常亮
     });

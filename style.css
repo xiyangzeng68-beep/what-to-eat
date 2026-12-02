@@ -1060,3 +1060,18 @@ footer .contact a { color: inherit; }
 @media (max-width: 600px) {
   .stage .hero .card-tools .close-btn { position: absolute; top: 2px; right: 2px; z-index: 3; background: var(--chip); width: 34px; height: 34px; font-size: 16px; }
 }
+
+/* 结果卡片（二级页面）左上角的返回按钮 */
+.stage .hero .back-btn {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  z-index: 3;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+.stage .hero .back-btn:hover { filter: brightness(.96); }
