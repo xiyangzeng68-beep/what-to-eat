@@ -38,21 +38,24 @@ jobs:
           AMAP_SECURITY_CODE: ${{ secrets.AMAP_SECURITY_CODE }}
           AMAP_COMMERCIAL_LICENSE: ${{ vars.AMAP_COMMERCIAL_LICENSE }}
           AMAP_DAILY_SCANS: ${{ vars.AMAP_DAILY_SCANS }}
+          BAIDU_TONGJI_ID: ${{ vars.BAIDU_TONGJI_ID }}
         run: |
           mkdir -p _site
           cp index.html style.css app.js dishes.js recipes.js sound.js smart.js sw.js manifest.webmanifest _site/
           cp -r icons _site/
           SCANS=$(printf '%s' "$AMAP_DAILY_SCANS" | tr -cd '0-9')
           [ -n "$SCANS" ] || SCANS=5
+          # 可选变量 BAIDU_TONGJI_ID：百度统计的站点 ID（hm.js? 后面那串），不填就不加载统计
+          TONGJI=$(printf '%s' "$BAIDU_TONGJI_ID" | tr -cd '0-9a-fA-F')
           if [ "$AMAP_COMMERCIAL_LICENSE" = "yes" ] && [ -n "$AMAP_KEY" ]; then
             echo "已声明取得高德商用授权，网站会使用 AMAP_KEY，每人每天最多扫描 $SCANS 次"
-            printf 'window.APP_CONFIG = { amapKey: "%s", amapSecurityCode: "%s", dailyScans: %s };\n' \
-              "$AMAP_KEY" "$AMAP_SECURITY_CODE" "$SCANS" > _site/config.js
+            printf 'window.APP_CONFIG = { amapKey: "%s", amapSecurityCode: "%s", dailyScans: %s, baiduTongji: "%s" };\n' \
+              "$AMAP_KEY" "$AMAP_SECURITY_CODE" "$SCANS" "$TONGJI" > _site/config.js
           else
             if [ -n "$AMAP_KEY" ]; then
               echo "::warning::配置了 AMAP_KEY，但没有声明高德商用授权（AMAP_COMMERCIAL_LICENSE=yes），这次发布不会使用 Key。"
             fi
-            printf 'window.APP_CONFIG = {};\n' > _site/config.js
+            printf 'window.APP_CONFIG = { baiduTongji: "%s" };\n' "$TONGJI" > _site/config.js
           fi
 
       - uses: actions/configure-pages@v6

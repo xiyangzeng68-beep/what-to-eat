@@ -641,6 +641,24 @@
     Sound.startIdle();
   }
 
+  /* ---------- 访问统计 ---------- */
+  // 只有部署时配置了百度统计的站点 ID 才会加载，否则什么都不发。只记录「点了哪个功能」，不记录菜名、位置和 Key。
+  const tongjiId = String((window.APP_CONFIG || {}).baiduTongji || '').replace(/[^0-9a-f]/gi, '');
+  function loadAnalytics() {
+    if (!tongjiId) return;
+    window._hmt = window._hmt || [];
+    const s = document.createElement('script');
+    s.src = 'https://hm.baidu.com/hm.js?' + tongjiId;
+    s.async = true;
+    document.head.append(s);
+    const note = document.querySelector('footer .stats-note');
+    if (note) note.hidden = false;
+  }
+  function track(action, label) {
+    if (!tongjiId || !window._hmt) return;
+    try { window._hmt.push(['_trackEvent', state.mode === 'home' ? '在家吃' : '出去吃', action, label || '']); } catch { /* 忽略 */ }
+  }
+
   /* ---------- 配置 ---------- */
   function getConfig() {
     const file = window.APP_CONFIG || {};
@@ -1053,6 +1071,7 @@
     if (run.busy || (state.mode === 'out' && scan.status === 'loading')) return;
     let list = candidates();
     if (!list.length) { showAllGone(); return; }
+    track('帮我决定', state.mode === 'out' ? (getConfig().amapKey ? '有Key' : '无Key') : '');
     // 菜太多时屏幕放不下，只从词云里显示出来的菜里抽，保证抽中的菜能亮起来
     let visible = list.filter((d) => cloudWords.has(d.name));
     if (!visible.length) {
@@ -1104,6 +1123,7 @@
     if (run.busy || (state.mode === 'out' && scan.status === 'loading')) return;
     const dish = modeDishes().find((d) => d.name === name);
     if (!dish) return;
+    track('点类别');
     setBusy(true);
     Sound.stopIdle();
     resetResult();
@@ -1655,6 +1675,7 @@
 
   async function shareCard() {
     if (!run.dish) return;
+    track('分享');
     const canvas = drawShareCard(run.dish);
     const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
     const file = new File([blob], '今天吃什么-' + run.dish.name + '.png', { type: 'image/png' });
@@ -1805,6 +1826,7 @@
 
   function cookIt() {
     if (!run.dish) return;
+    track('就做这个');
     if (run.cooked !== run.dish.name) {
       recordGo();
       run.cooked = run.dish.name;
@@ -1920,6 +1942,7 @@
   function setMode(mode) {
     if (!MODES[mode]) mode = 'out';
     if (run.busy) return;
+    if (state.mode !== mode) track('切换', mode === 'home' ? '到在家吃' : '到出去吃');
     state.mode = mode;
     store.set('mode', mode);
     document.body.dataset.mode = mode; // 样式里用来调整词云高度
@@ -2070,6 +2093,10 @@
 
   /* ---------- 初始化 ---------- */
   function init() {
+    loadAnalytics();
+    $('btn-nav').addEventListener('click', () => track('就去这家'));
+    $('btn-next-shop').addEventListener('click', () => track('换一家'));
+    $('btn-next-dish').addEventListener('click', () => track('换个菜'));
     $('btn-start').addEventListener('click', decide);
     $('btn-close-result').addEventListener('click', closeResult);
     $('btn-next-shop').addEventListener('click', nextShop);
