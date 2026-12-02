@@ -1,0 +1,5 @@
+# 本地密钥配置，不要提交
+config.js
+
+.DS_Store
+.claude/

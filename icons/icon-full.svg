@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#e8590c"/>
+  <!-- 热气 -->
+  <g fill="none" stroke="#fff3ea" stroke-width="18" stroke-linecap="round">
+    <path d="M196 150c-18-22 18-40 0-62"/>
+    <path d="M256 140c-18-22 18-40 0-62"/>
+    <path d="M316 150c-18-22 18-40 0-62"/>
+  </g>
+  <!-- 筷子 -->
+  <g stroke="#ffd8a8" stroke-width="16" stroke-linecap="round">
+    <line x1="300" y1="250" x2="410" y2="140"/>
+    <line x1="322" y1="262" x2="436" y2="164"/>
+  </g>
+  <!-- 碗 -->
+  <path d="M104 240h304c0 96-68 168-152 168S104 336 104 240z" fill="#fff"/>
+  <rect x="96" y="226" width="320" height="28" rx="14" fill="#fff"/>
+  <rect x="200" y="404" width="112" height="22" rx="11" fill="#fff"/>
+  <!-- 碗上的花纹 -->
+  <path d="M150 300h212" stroke="#ffd8a8" stroke-width="14" stroke-linecap="round"/>
+</svg>

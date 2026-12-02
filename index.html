@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>今天吃什么</title>
+  <meta name="description" content="在家吃还是出去吃？点一下，直接帮你决定。">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="theme-color" content="#e8590c">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="今天吃什么">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="stylesheet" href="style.css?v=66">
+</head>
+<body>
+  <header class="topbar">
+    <h1>🍜 今天吃什么</h1>
+    <div class="top-actions">
+      <button id="btn-group" class="icon group-entry" type="button" aria-label="和朋友一起选">👥<span>一起选</span></button>
+      <button id="btn-sound" class="icon" type="button" aria-pressed="true" aria-label="声音">🔊</button>
+      <button id="btn-settings" class="icon" type="button" aria-label="设置">⚙️</button>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="怎么吃">
+    <button class="tab" role="tab" data-mode="home" type="button"><span aria-hidden="true">🏠</span>在家吃</button>
+    <button class="tab" role="tab" data-mode="out" type="button"><span aria-hidden="true">🍽️</span>出去吃</button>
+  </nav>
+
+  <!-- 多人一起选：进行中时显示 -->
+  <div class="group-bar" id="group-bar" hidden aria-live="polite">
+    <div class="group-text" id="group-text"></div>
+    <div class="group-actions">
+      <button id="btn-group-pass" class="btn primary" type="button">📤 传给下一位</button>
+      <button id="btn-group-exit" class="btn ghost" type="button">退出</button>
+    </div>
+  </div>
+
+  <!-- 在家吃的筛选：一次选一个，左右滑动 -->
+  <div class="filters-bar" id="home-filters" role="toolbar" aria-label="筛选家常菜" hidden></div>
+
+  <main>
+   <div class="stage" id="stage">
+    <!-- 出去吃的雷达：从中心向外扩散的涟漪 + 旋转的扫描光束 -->
+    <div class="radar" aria-hidden="true"><i class="sweep"></i><span></span><span></span><span></span><span></span></div>
+    <div class="cloud" id="cloud" aria-hidden="true"></div>
+
+    <button id="btn-start" class="start-btn" type="button">
+      <span class="start-emoji" aria-hidden="true">🎲</span>
+      <span class="start-text">帮我决定</span>
+    </button>
+
+    <section class="card hero" id="hero" aria-live="polite" hidden>
+      <div class="card-tools">
+        <button class="tool-btn" id="btn-share" type="button" aria-label="生成分享图">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>分享</span>
+        </button>
+        <button class="fav-btn" id="btn-fav" type="button" aria-pressed="false" aria-label="收藏">☆</button>
+      </div>
+      <div class="dish">
+        <div class="dish-emoji" id="dish-emoji">🤔</div>
+        <div class="dish-cat" id="dish-cat"></div>
+        <div class="dish-name" id="dish-name">今天吃什么？</div>
+        <p class="dish-desc" id="dish-desc"></p>
+      </div>
+
+      <div class="shop" id="shop" hidden>
+        <div class="shop-name" id="shop-name"></div>
+        <div class="shop-meta" id="shop-meta"></div>
+        <ul class="reasons" id="shop-reasons"></ul>
+        <div class="shop-addr" id="shop-addr"></div>
+      </div>
+
+      <div class="recipe" id="recipe" hidden>
+        <div class="recipe-meta" id="recipe-meta"></div>
+      </div>
+
+      <p class="status" id="status"></p>
+
+      <!-- 主按钮和「换个菜」并排，手机上一屏放得下 -->
+      <div class="actions">
+        <a id="btn-nav" class="btn primary big" rel="noopener" hidden>就去这家</a>
+        <button id="btn-cook" class="btn primary big" type="button" hidden>就做这个</button>
+        <button id="btn-reset" class="btn primary big" type="button" hidden>把菜都放回来</button>
+
+        <div class="swap" id="swap" hidden>
+          <button id="btn-next-dish" class="btn secondary" type="button">换个菜</button>
+          <button id="btn-next-shop" class="btn secondary" type="button">换一家</button>
+        </div>
+      </div>
+
+      <div id="map" class="map" hidden></div>
+    </section>
+   </div>
+
+    <p class="hint" id="scan-info" aria-live="polite">
+      <span id="scan-text"></span>
+      <button class="link" id="btn-hint-settings" type="button" hidden>配置高德 Key</button>
+    </p>
+  </main>
+
+  <!-- 做法页：点「就做这个」后打开，原页面隐藏 -->
+  <section class="cook" id="cook" hidden aria-labelledby="cook-name">
+    <div class="cook-bar">
+      <button id="btn-cook-back" class="cook-back" type="button">← 返回</button>
+      <span class="cook-wake" id="cook-wake" hidden>☀️ 屏幕常亮中</span>
+      <button class="fav-btn inline" id="btn-cook-fav" type="button" aria-pressed="false" aria-label="收藏">☆ 收藏</button>
+    </div>
+    <header class="cook-head">
+      <div class="cook-emoji" id="cook-emoji" aria-hidden="true"></div>
+      <div class="dish-cat" id="cook-cat"></div>
+      <h2 class="cook-name" id="cook-name"></h2>
+      <p class="dish-desc" id="cook-desc"></p>
+      <div class="cook-meta" id="cook-meta"></div>
+      <div class="servings" id="cook-servings" role="group" aria-label="几个人吃"></div>
+    </header>
+    <section class="cook-sec">
+      <div class="sec-head">
+        <h3>用料 <span class="muted">备好一样勾一样</span></h3>
+        <button id="btn-shop-list" class="link small" type="button">📋 购物清单</button>
+      </div>
+      <p class="muted" id="serving-note" hidden></p>
+      <ul class="cook-ing" id="cook-ing"></ul>
+    </section>
+    <section class="cook-sec cook-safe" id="cook-safe" hidden>
+      <h3>⚠️ 安全提示</h3>
+      <ul id="cook-safe-list"></ul>
+    </section>
+    <section class="cook-sec">
+      <h3>做法 <span class="muted">做完一步点一下 · 需要等的步骤可以计时</span></h3>
+      <ol class="cook-steps" id="cook-steps"></ol>
+    </section>
+    <p class="cook-done" id="cook-done" hidden>🎉 全部完成，开饭！</p>
+    <p class="cook-note">时间仅供参考，以实际火候为准。计时结束会响铃并振动（静音时也会响）。</p>
+  </section>
+
+  <footer>
+    地图与餐厅数据由 <a href="https://lbs.amap.com" target="_blank" rel="noopener">高德开放平台</a> 提供 ·
+    © 2026「今天吃什么」 · 保留所有权利 · 与高德官方无关
+    <p class="contact">对这类小程序感兴趣？欢迎邮件联系 <a href="mailto:xiyangzeng68@gmail.com">xiyangzeng68@gmail.com</a></p>
+  </footer>
+
+  <!-- 设置：所有次要功能都收在这里，主界面只留最少的按钮 -->
+  <dialog id="settings">
+    <div class="dialog-head">
+      <h2>设置</h2>
+      <button class="icon" id="btn-close-settings" type="button" aria-label="关闭">✕</button>
+    </div>
+
+    <section class="set-sec">
+      <h3>高德 Key（可选）</h3>
+      <p class="muted">
+        配置后可以直接推荐具体店铺。只保存在你的浏览器里。
+        <b>个人免费 Key 仅限个人、非商业使用</b>；用于商业运营，需要先取得高德的商用授权。
+        去 <a href="https://console.amap.com/dev/key/app" target="_blank" rel="noopener">高德控制台</a>
+        添加 Key，服务平台选「<b>Web端(JS API)</b>」。
+      </p>
+      <label>Key <input id="set-key" type="text" autocomplete="off" spellcheck="false"></label>
+      <label>安全密钥 <input id="set-code" type="text" autocomplete="off" spellcheck="false"></label>
+      <p class="muted" id="set-source"></p>
+    </section>
+
+    <section class="set-sec">
+      <h3>偏好</h3>
+      <label class="inline">最远走多远
+        <select id="radius">
+          <option value="500">500 米</option>
+          <option value="1000">1 公里</option>
+          <option value="2000">2 公里</option>
+          <option value="3000">3 公里</option>
+          <option value="5000">5 公里</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" id="avoid-recent"> 避开最近 3 天吃过的菜</label>
+      <label class="check" id="shake-row" hidden><input type="checkbox" id="shake"> 摇一摇手机换个菜</label>
+      <div class="diet-row">
+        <span class="muted">忌口</span>
+        <div class="chips" id="diet-chips"></div>
+        <p class="diet-note">⚠️ 忌口是按菜名和用料估算的，可能有遗漏（比如火锅店里也可能有海鲜）；「吃素」按蛋奶素算，部分菜用了蚝油，纯素可换成素蚝油。<b>有食物过敏的，请一定自己确认用料和店家做法。</b></p>
+      </div>
+    </section>
+
+    <section class="set-sec">
+      <h3>菜单 <span class="muted">点一下划掉不想吃的</span></h3>
+      <div id="menu-chips"></div>
+      <form id="add-form" class="row">
+        <input id="add-input" type="text" placeholder="加一道菜，比如：螺蛳粉" maxlength="20" autocomplete="off">
+        <button class="btn secondary" type="submit">添加</button>
+      </form>
+    </section>
+
+    <section class="set-sec">
+      <h3>收藏的菜</h3>
+      <ul id="fav-list" class="tags"></ul>
+    </section>
+
+    <section class="set-sec">
+      <div class="sec-head">
+        <h3>最近吃过</h3>
+        <button id="btn-clear-history" class="link small" type="button">清空</button>
+      </div>
+      <ul id="history-list" class="history"></ul>
+    </section>
+  </dialog>
+
+  <!-- 发起一起选 -->
+  <dialog id="group-dialog" aria-labelledby="group-title">
+    <div class="welcome">
+      <div class="welcome-emoji" aria-hidden="true">👥</div>
+      <h2 id="group-title">和朋友一起选</h2>
+      <ul class="welcome-tips">
+        <li>1. 先<b>划掉你不想吃的</b>（点词云里的菜名）</li>
+        <li>2. 点<b>「传给下一位」</b>，把链接发到群里或给下一个人</li>
+        <li>3. 每个人都划掉自己不想吃的，再往下传</li>
+        <li>4. 任何人都能点中间的按钮，<b>在剩下的菜里抽一个</b></li>
+      </ul>
+      <p class="muted" id="group-scope"></p>
+      <div class="row end">
+        <button id="btn-group-cancel" class="btn ghost" type="button">算了</button>
+        <button id="btn-group-start" class="btn primary" type="button">发起</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 复制链接：系统分享不可用时 -->
+  <dialog id="link-dialog" aria-labelledby="link-title">
+    <div class="dialog-head">
+      <h2 id="link-title">传给下一位</h2>
+      <button class="icon" id="btn-close-link" type="button" aria-label="关闭">✕</button>
+    </div>
+    <div class="set-sec">
+      <p class="muted" id="link-hint">复制下面的链接，发到群里或给下一个人。</p>
+      <textarea id="link-text" readonly rows="3"></textarea>
+    </div>
+  </dialog>
+
+  <!-- 我有这些食材 -->
+  <dialog id="pantry-dialog" aria-labelledby="pantry-title">
+    <div class="dialog-head">
+      <h2 id="pantry-title">冰箱里有什么？</h2>
+      <button class="icon" id="btn-close-pantry" type="button" aria-label="关闭">✕</button>
+    </div>
+    <div class="set-sec">
+      <p class="muted">点选家里有的食材，只推荐用得上的菜；用上的越多，越容易被抽到。</p>
+      <div class="chips pantry-chips" id="pantry-chips"></div>
+      <p class="muted" id="pantry-count"></p>
+      <div class="row end">
+        <button id="btn-pantry-clear" class="btn ghost" type="button">清空</button>
+        <button id="btn-pantry-ok" class="btn primary" type="button">就用这些</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 分享图：系统分享不可用时，显示图片让用户保存 -->
+  <dialog id="share-dialog" aria-labelledby="share-title">
+    <div class="dialog-head">
+      <h2 id="share-title">分享图</h2>
+      <button class="icon" id="btn-close-share" type="button" aria-label="关闭">✕</button>
+    </div>
+    <div class="set-sec share-body">
+      <img id="share-img" alt="今天吃什么的分享图">
+      <!-- 分享到其他平台：只用文字和通用图标，不使用各平台的商标 -->
+      <div class="share-targets" role="group" aria-label="分享到">
+        <button type="button" class="share-target" data-target="system" id="share-system" hidden>📤<span>更多</span></button>
+        <button type="button" class="share-target" data-target="link">🔗<span>复制链接</span></button>
+        <button type="button" class="share-target" data-target="weibo">📝<span>发微博</span></button>
+        <button type="button" class="share-target" data-target="wechat">💬<span>发微信</span></button>
+        <button type="button" class="share-target" data-target="xhs">📕<span>发小红书</span></button>
+        <button type="button" class="share-target" data-target="douyin">🎵<span>发抖音</span></button>
+      </div>
+      <p class="muted" id="share-hint"></p>
+      <a id="share-download" class="btn primary big" download="今天吃什么.png">下载图片</a>
+    </div>
+  </dialog>
+
+  <!-- 购物清单：复制不了时，显示出来让用户自己复制 -->
+  <dialog id="shop-dialog" aria-labelledby="shop-title">
+    <div class="dialog-head">
+      <h2 id="shop-title">购物清单</h2>
+      <button class="icon" id="btn-close-shop" type="button" aria-label="关闭">✕</button>
+    </div>
+    <div class="set-sec">
+      <p class="muted" id="shop-hint">长按下面的文字，全选后复制，发到微信或备忘录。</p>
+      <textarea id="shop-text" readonly rows="10"></textarea>
+    </div>
+  </dialog>
+
+  <!-- 第一次打开时的引导 -->
+  <dialog id="welcome" aria-labelledby="welcome-title">
+    <div class="welcome">
+      <div class="welcome-emoji" aria-hidden="true">🍜</div>
+      <h2 id="welcome-title">今天吃什么？交给我</h2>
+      <ul class="welcome-tips">
+        <li><b>点中间的大按钮</b>，帮你挑一道菜</li>
+        <li>不想吃就<b>「换个菜」</b>，换掉的会从词云里消失</li>
+        <li><b>在家吃</b>附带做法，<b>出去吃</b>帮你找附近的店</li>
+        <li>右上角 ⚙️ 可以改忌口、加菜；🔊 是声音开关</li>
+      </ul>
+      <p class="welcome-q">有忌口吗？<span class="muted">（可多选，之后在设置里也能改）</span></p>
+      <div class="chips" id="welcome-diet"></div>
+      <p class="diet-note">⚠️ 忌口是按菜名和用料估算的，可能有遗漏（比如火锅店里也可能有海鲜）；「吃素」按蛋奶素算，部分菜用了蚝油，纯素可换成素蚝油。<b>有食物过敏的，请一定自己确认用料和店家做法。</b></p>
+      <button id="btn-welcome" class="btn primary big" type="button">开始吧</button>
+    </div>
+  </dialog>
+
+  <!-- config.js 不在仓库里（见 config.example.js），不存在也能正常运行 -->
+  <script src="config.js"></script>
+  <script src="dishes.js?v=66"></script>
+  <script src="recipes.js?v=66"></script>
+  <script src="smart.js?v=66"></script>
+  <script src="sound.js?v=66"></script>
+  <script src="app.js?v=66"></script>
+</body>
+</html>

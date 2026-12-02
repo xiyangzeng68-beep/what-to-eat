@@ -1,0 +1,64 @@
+# 推送到 main 分支后自动部署到 GitHub Pages。
+# 高德 Key 从仓库的 Secrets 读取，只有声明了商用授权才会放进网站（见下面的说明）。
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # 高德 Key 只有在「已取得高德商用授权（技术服务许可）」时才放进网站：
+      # 在仓库 Settings → Secrets and variables → Actions → Variables 里
+      # 新建变量 AMAP_COMMERCIAL_LICENSE，值填 yes，才会使用 AMAP_KEY。
+      # 高德条款规定：没有商用授权的 Key 只能用于短期、少量测试，应用能被公众使用就算未授权使用，
+      # 哪怕不赚钱也一样。所以没有授权时（默认），网站不带 Key：出去吃只推荐菜，跳转高德找店。
+      # 可选变量 AMAP_DAILY_SCANS：每人每天最多扫描几次附近（默认 5），用来控制额度。
+      - name: Generate config.js
+        env:
+          AMAP_KEY: ${{ secrets.AMAP_KEY }}
+          AMAP_SECURITY_CODE: ${{ secrets.AMAP_SECURITY_CODE }}
+          AMAP_COMMERCIAL_LICENSE: ${{ vars.AMAP_COMMERCIAL_LICENSE }}
+          AMAP_DAILY_SCANS: ${{ vars.AMAP_DAILY_SCANS }}
+        run: |
+          mkdir -p _site
+          cp index.html style.css app.js dishes.js recipes.js sound.js smart.js sw.js manifest.webmanifest _site/
+          cp -r icons _site/
+          SCANS=$(printf '%s' "$AMAP_DAILY_SCANS" | tr -cd '0-9')
+          [ -n "$SCANS" ] || SCANS=5
+          if [ "$AMAP_COMMERCIAL_LICENSE" = "yes" ] && [ -n "$AMAP_KEY" ]; then
+            echo "已声明取得高德商用授权，网站会使用 AMAP_KEY，每人每天最多扫描 $SCANS 次"
+            printf 'window.APP_CONFIG = { amapKey: "%s", amapSecurityCode: "%s", dailyScans: %s };\n' \
+              "$AMAP_KEY" "$AMAP_SECURITY_CODE" "$SCANS" > _site/config.js
+          else
+            if [ -n "$AMAP_KEY" ]; then
+              echo "::warning::配置了 AMAP_KEY，但没有声明高德商用授权（AMAP_COMMERCIAL_LICENSE=yes），这次发布不会使用 Key。"
+            fi
+            printf 'window.APP_CONFIG = {};\n' > _site/config.js
+          fi
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
