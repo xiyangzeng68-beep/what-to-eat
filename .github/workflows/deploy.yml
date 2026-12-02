@@ -64,5 +64,9 @@ jobs:
         with:
           path: _site
 
+      # 上传完 GitHub 有时要过几秒才查得到这份产物，马上部署会报 No artifacts named "github-pages"，先等一下
+      - name: Wait for artifact
+        run: sleep 15
+
       - id: deployment
         uses: actions/deploy-pages@v5
