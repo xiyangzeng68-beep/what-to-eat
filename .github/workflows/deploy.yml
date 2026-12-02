@@ -12,9 +12,10 @@ permissions:
   pages: write
   id-token: write
 
+# 两次推送挨得很近时排队部署，不中途取消正在进行的部署（取消容易导致部署失败）
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -23,7 +24,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # 高德 Key 只有在「已取得高德商用授权（技术服务许可）」时才放进网站：
       # 在仓库 Settings → Secrets and variables → Actions → Variables 里
@@ -54,11 +55,11 @@ jobs:
             printf 'window.APP_CONFIG = {};\n' > _site/config.js
           fi
 
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@v6
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
 
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
