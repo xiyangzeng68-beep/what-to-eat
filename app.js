@@ -514,10 +514,8 @@
         return { d, count, size: Math.round(size) };
       })
       .sort((a, b) => b.size - a.size) // 大字先放，靠近中间
-      .forEach(({ d, count, size }, i) => {
-        const node = el('span', { class: 'word c' + (i % 6), 'data-name': d.name },
-          d.emoji + ' ' + d.name,
-          scanned ? el('sup', { class: 'cnt', text: String(count) }) : null);
+      .forEach(({ d, size }, i) => {
+        const node = el('span', { class: 'word c' + (i % 6), 'data-name': d.name }, d.emoji + ' ' + d.name);
         node.style.fontSize = size + 'px';
         if (inGroup() && group.vetoes.has(d.name)) node.classList.add('veto');
         if (place(node, small ? 6 : 10)) cloudWords.set(d.name, node);
@@ -695,6 +693,21 @@
     });
   }
 
+  // 按菜名搜附近的店（一页 50 家，离你近的在前），同时拿到范围内一共有多少家
+  function keywordNearby(keyword, center, radius) {
+    return new Promise((resolve, reject) => {
+      const ps = new AMap.PlaceSearch({ type: '餐饮服务', pageSize: 50, pageIndex: 1, extensions: 'all' });
+      ps.searchNearBy(keyword, center, radius, (status, result) => {
+        if (status === 'complete') {
+          const list = (result.poiList && result.poiList.pois) || [];
+          return resolve({ pois: list, count: Number(result.poiList && result.poiList.count) || list.length });
+        }
+        if (status === 'no_data') return resolve({ pois: [], count: 0 });
+        reject(amapError(typeof result === 'string' ? result : (result && result.info) || ''));
+      });
+    });
+  }
+
   // 翻几页，把附近的餐厅尽量拿全
   async function searchAllNearby(center, radius, pages) {
     const all = [];
@@ -791,15 +804,17 @@
         scanCache = { key: cacheKey, t: Date.now(), loc, radius, pois };
       }
 
-      Object.assign(scan, { loc, radius, total: pois.length, byDish: result.byDish });
+      Object.assign(scan, { loc, radius, total: pois.length, byDish: result.byDish, dishCache: new Map() });
+      // 高德按距离返回，扫到的只是离你最近的一批店；如实说明覆盖到多远
+      const farthest = Math.max(0, ...pois.map((p) => Number(p.distance) || 0));
       if (!result.byDish.size) {
         scan.status = 'empty';
         setScanInfo('附近 ' + fmtDist(radius) + '内没认出能吃的店，先用内置菜单');
       } else {
         scan.status = 'done';
         setScanInfo((loc.approx ? '没拿到精确位置，按「' + (loc.city || '所在城市') + '」中心估算 · ' : '')
-          + '附近 ' + fmtDist(radius) + '内有 ' + pois.length + ' 家餐厅，认出 ' + result.matched
-          + ' 家，归成 ' + result.byDish.size + ' 类 · 字越大，附近的店越多'
+          + '按离你最近的 ' + pois.length + ' 家餐厅（约 ' + fmtDist(farthest || radius) + '内）分出 ' + result.byDish.size + ' 类'
+          + ' · 字越大越常见 · 点菜名直接看附近的店'
           + (shared && !cached ? ' · 今天还能扫 ' + Math.max(0, dailyLimit(cfg) - scansUsed()) + ' 次' : ''));
       }
     } catch (err) {
@@ -853,36 +868,33 @@
     const total = pool.length;
     pool.forEach((s, i) => {
       const reasons = [];
+      // 先说最关心的距离，再说评分、人均；没有的数据就不提，免得满屏「暂无」
+      if (!approx) {
+        const rank = byDist.indexOf(s) + 1;
+        let t = fmtDist(s.distance);
+        if (s.distance <= 1500) t += '，走路约 ' + Math.max(1, Math.round(s.distance / 80)) + ' 分钟';
+        if (total >= 2 && rank === 1) t += '，最近的一家';
+        reasons.push({ icon: '📍', text: t });
+      }
       if (s.rating != null) {
         let t = '高德评分 ' + s.rating.toFixed(1);
         if (ratings.length >= 2) {
           const diff = s.rating - avgR;
-          t += byRating[0] === s ? '，附近 ' + ratings.length + ' 家有评分的店里最高'
-            : diff >= 0.05 ? '，比附近平均（' + avgR.toFixed(1) + '）高 ' + diff.toFixed(1)
-            : '，附近平均 ' + avgR.toFixed(1);
+          t += byRating[0] === s ? '，附近这类店里最高'
+            : diff >= 0.05 ? '，比附近平均高 ' + diff.toFixed(1)
+            : '';
         }
         reasons.push({ icon: '⭐', text: t });
-      } else {
-        reasons.push({ icon: '⭐', text: '高德暂无评分（按偏低的默认分计算）' });
-      }
-      if (!approx) {
-        const rank = byDist.indexOf(s) + 1;
-        let t = '距离 ' + fmtDist(s.distance);
-        if (s.distance <= 1500) t += '（步行约 ' + Math.max(1, Math.round(s.distance / 80)) + ' 分钟）';
-        if (total >= 2) t += rank === 1 ? '，附近最近的一家' : '，近处排第 ' + rank + '/' + total;
-        reasons.push({ icon: '📍', text: t });
       }
       if (s.cost != null) {
         let t = '人均 ¥' + Math.round(s.cost);
         if (costs.length >= 2) {
           const diff = Math.round(avgC - s.cost);
-          t += diff >= 3 ? '，比附近平均便宜 ¥' + diff
-            : diff <= -3 ? '，比附近平均贵 ¥' + (-diff)
-            : '，和附近平均（¥' + Math.round(avgC) + '）差不多';
+          t += diff >= 3 ? '，比附近便宜 ¥' + diff : diff <= -3 ? '，比附近贵 ¥' + (-diff) : '';
         }
         reasons.push({ icon: '💰', text: t });
       }
-      reasons.push({ icon: '🏆', text: '按评分、距离、人均算的推荐分 ' + Math.round(s.score * 100) + '，附近 ' + total + ' 家里排第 ' + (i + 1) });
+      if (total >= 2) reasons.push({ icon: '🏆', text: '综合距离、评分、人均，' + total + ' 家里排第 ' + (i + 1) });
       s.reasons = reasons;
     });
     return pool;
@@ -901,8 +913,10 @@
     };
   }
 
-  function amapSearchUrl(kw) {
+  function amapSearchUrl(kw, loc) {
+    const c = loc && loc.center ? lngLat(loc.center) : null;
     return 'https://uri.amap.com/search?keyword=' + encodeURIComponent(kw)
+      + (c ? '&center=' + c.lng + ',' + c.lat : '')
       + '&view=map&src=' + SRC + '&callnative=1';
   }
 
@@ -957,17 +971,53 @@
       ? (d) => Math.pow(Smart.pantryHits(d, state.pantry).length, 2) / Math.pow(1 + Smart.missingMains(d, state.pantry).length, 2)
       : state.mode === 'out' && !outScanned() ? popWeight : null;
     const dish = Smart.pick(list, Smart.slotOf(), pantryBoost);
-    landDish(dish);
-    if (state.mode === 'home') {
-      showRecipe(dish);
-    } else if (scan.status === 'done' && (scan.byDish.get(dish.name) || []).length) {
-      run.shops = rankShops(scan.byDish.get(dish.name), scan.radius, scan.loc.approx);
-      run.idx = 0;
-      showShop();
-    } else {
-      showNoKeyResult(dish);
-    }
+    await presentDish(dish);
     setBusy(false);
+  }
+
+  // 亮出一道菜：在家吃给做法，出去吃专门搜一次这道菜在附近的店
+  async function presentDish(dish) {
+    landDish(dish);
+    if (state.mode === 'home') { showRecipe(dish); return; }
+    if (scan.status !== 'done') { showNoKeyResult(dish); return; }
+    setStatus('正在找附近的' + dish.name + '…');
+    const found = await searchDishNearby(dish);
+    if (run.dish !== dish) return; // 等搜索的时候用户已经换了别的菜
+    if (!found.pois.length) { showNoKeyResult(dish); setStatus('附近 ' + fmtDist(scan.radius) + '内没找到' + dish.name + '，可以去高德再搜搜'); return; }
+    run.shops = rankShops(found.pois, scan.radius, scan.loc.approx);
+    run.shops.total = found.total;
+    run.idx = 0;
+    showShop();
+  }
+
+  // 点词云里的菜名：直接选这道，不用摇
+  async function pickByName(name) {
+    if (run.busy || (state.mode === 'out' && scan.status === 'loading')) return;
+    const dish = modeDishes().find((d) => d.name === name);
+    if (!dish) return;
+    setBusy(true);
+    Sound.stopIdle();
+    resetResult();
+    await presentDish(dish);
+    setBusy(false);
+  }
+
+  // 扫描只拿到离你最近的一批店，选中一道菜后，再按菜名在整个范围里专门搜一次，店数才准
+  async function searchDishNearby(dish) {
+    if (scan.dishCache && scan.dishCache.has(dish.name)) return scan.dishCache.get(dish.name);
+    const sample = scan.byDish.get(dish.name) || [];
+    let pois = [...sample];
+    let total = sample.length;
+    try {
+      const r = await keywordNearby(dish.kw || dish.name, scan.loc.center, scan.radius);
+      const seen = new Set(pois.map((p) => p.id));
+      r.pois.forEach((p) => { if (p && p.location && !seen.has(p.id)) { seen.add(p.id); pois.push(p); } });
+      total = Math.max(r.count, pois.length);
+    } catch { /* 专门搜失败（额度、网络），就用扫描时认出来的那几家 */ }
+    pois.sort((a, b) => (Number(a.distance) || 0) - (Number(b.distance) || 0));
+    const found = { pois, total };
+    if (scan.dishCache) scan.dishCache.set(dish.name, found);
+    return found;
   }
 
   function landDish(dish) {
@@ -1046,9 +1096,13 @@
 
     const left = run.shops.length - run.idx - 1;
     const parts = [];
-    if (run.shops.excluded) parts.push('已排除 ' + run.shops.excluded + ' 家高德评分低于 ' + MIN_RATING + ' 的店');
-    parts.push(left > 0 ? '还有 ' + left + ' 家备选' : '这是最后一家，再点「换一家」会换个菜');
+    const total = run.shops.total || run.shops.length;
+    parts.push(fmtDist(scan.radius) + '内共 ' + total + ' 家' + run.dish.name);
+    if (run.shops.excluded) parts.push('排除了 ' + run.shops.excluded + ' 家评分低的');
+    parts.push(left > 0 ? '还有 ' + left + ' 家可换' : '这是最后一家，再点「换一家」会换个菜');
     setStatus(parts.join(' · '));
+    const all = el('a', { class: 'see-all', href: amapSearchUrl(run.dish.kw || run.dish.name, scan.loc), target: '_blank', rel: 'noopener', text: '在高德看全部 ›' });
+    $('status').append(' ', all);
 
     drawMap(scan.loc, s);
   }
@@ -1956,6 +2010,7 @@
     $('stage').addEventListener('click', (e) => {
       const word = e.target.closest('.word');
       if (inGroup() && $('hero').hidden && word) { toggleVeto(word.dataset.name); return; }
+      if (word && !inGroup() && !$('hero').contains(e.target)) { pickByName(word.dataset.name); return; }
       if ($('hero').hidden || $('hero').contains(e.target) || e.target.closest('.start-btn')) return;
       closeResult();
     });

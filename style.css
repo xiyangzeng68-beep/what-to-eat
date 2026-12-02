@@ -1022,3 +1022,30 @@ dialog.dialog-fallback[open] {
 
 footer .contact { margin: 6px 0 0; word-break: break-all; }
 footer .contact a { color: inherit; }
+
+/* ---------- 结果卡片内容多时：按钮钉在底部，不会被挤出屏幕 ---------- */
+.stage .hero .actions {
+  position: sticky;
+  bottom: -12px;
+  z-index: 2;
+  padding: 10px 0 12px;
+  margin-bottom: -12px;
+  background: var(--bg);
+  box-shadow: 0 -10px 12px -6px var(--bg);
+}
+/* 出去吃看店时，手机上收起菜的介绍和小标签，把位置留给店和按钮 */
+@media (max-width: 600px) {
+  .stage .hero:has(#shop:not([hidden])) .dish-desc,
+  .stage .hero:has(#shop:not([hidden])) .dish-cat { display: none; }
+  .stage .hero:has(#shop:not([hidden])) .dish-emoji { font-size: 38px; }
+  .stage .hero:has(#shop:not([hidden])) .dish-name { font-size: 24px; }
+  .stage .hero .shop { padding: 12px 12px 10px; margin-top: 10px; }
+  .stage .hero .reasons li { font-size: 14px; }
+}
+.status .see-all { color: var(--accent); white-space: nowrap; text-decoration: none; font-weight: 600; }
+
+/* 词云里的菜名可以直接点 */
+.stage .word { cursor: pointer; }
+@media (hover: hover) {
+  .stage:not(.has-result) .word:hover { background: var(--chip); }
+}
