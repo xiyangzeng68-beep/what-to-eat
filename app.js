@@ -76,6 +76,7 @@
     history: store.get('history', []),     // [{ name, shop, t }]
     avoidRecent: store.get('avoidRecent', true),
     radius: store.get('radius', 1000),
+    budget: store.get('budget', 0),        // 人均上限，0 表示不限
     mode: store.get('mode', 'out'),        // home 在家吃 | out 出去吃
     favs: store.get('favs', []),           // 收藏的菜名
     homeFilter: store.get('homeFilter', 'all'), // 在家吃的筛选：all | fav | quick | 某个分类名
@@ -352,7 +353,6 @@
     const scanned = outScanned();
     return modeDishes().filter((d) =>
       !state.blocked.includes(d.name)
-      && !tried().has(d.name)
       && Smart.fitsDiet(d, state.diet)
       && (!scanned || scan.byDish.has(d.name)));
   }
@@ -361,6 +361,14 @@
   function candidates() {
     if (inGroup()) return cloudDishes().filter((d) => !group.vetoes.has(d.name));
     let list = cloudDishes();
+    // 换掉过的菜先不抽；都换过一轮了，就重新开始，不再弹「都不想吃」
+    let fresh = list.filter((d) => !tried().has(d.name));
+    if (!fresh.length && list.length) {
+      tried().clear();
+      cloudWords.forEach((n) => n.classList.remove('seen'));
+      fresh = list;
+    }
+    list = fresh;
     if (state.avoidRecent) {
       const since = Date.now() - RECENT_DAYS * 864e5;
       const recent = new Set(state.history.filter((h) => h.t >= since).map((h) => h.name));
@@ -451,6 +459,17 @@
     return a;
   }
 
+  // 词云上的店数：先是扫描时认出的数量，点开某道菜专门搜过之后换成那次搜到的数量
+  function countText(name) {
+    const real = scan.dishCache && scan.dishCache.get(name);
+    if (real) return real.total + (real.more ? '+' : '');
+    return String((scan.byDish.get(name) || []).length);
+  }
+  function updateWordCount(name) {
+    const sup = cloudWords.get(name) && cloudWords.get(name).querySelector('.cnt');
+    if (sup) sup.textContent = countText(name);
+  }
+
   // 沿螺旋线从中心往外摆放，不重叠；中间留出按钮的位置
   function layoutCloud() {
     const box = $('cloud');
@@ -515,9 +534,11 @@
       })
       .sort((a, b) => b.size - a.size) // 大字先放，靠近中间
       .forEach(({ d, size }, i) => {
-        const node = el('span', { class: 'word c' + (i % 6), 'data-name': d.name }, d.emoji + ' ' + d.name);
+        const node = el('span', { class: 'word c' + (i % 6), 'data-name': d.name }, d.emoji + ' ' + d.name,
+          scanned ? el('sup', { class: 'cnt', text: countText(d.name) }) : null);
         node.style.fontSize = size + 'px';
         if (inGroup() && group.vetoes.has(d.name)) node.classList.add('veto');
+        if (!inGroup() && tried().has(d.name)) node.classList.add('seen');
         if (place(node, small ? 6 : 10)) cloudWords.set(d.name, node);
       });
 
@@ -589,6 +610,12 @@
   }
 
   function closeResult() {
+    if (run.busy) return;
+    resetResult();
+    closeResultView();
+  }
+
+  function closeResultView() {
     if (run.busy) return;
     $('hero').hidden = true;
     $('stage').classList.remove('has-result');
@@ -709,7 +736,7 @@
   }
 
   // 翻几页，把附近的餐厅尽量拿全
-  async function searchAllNearby(center, radius, pages) {
+  async function searchAllNearby(center, radius, pages, onPage) {
     const all = [];
     const seen = new Set();
     for (let page = 1; page <= pages; page++) {
@@ -719,6 +746,7 @@
         seen.add(p.id);
         all.push(p);
       }
+      if (onPage) onPage(all.length);
       if (pois.length < SCAN_PAGE_SIZE) break;
     }
     return all;
@@ -734,22 +762,37 @@
     return isFinite(n) && n > 0 ? n : null;
   }
 
-  // 把附近的店归到各道菜：店名或高德分类里出现关键词就算
+  // 一家店最像哪几道菜：店名里出现菜名关键词最准，其次是连锁店名等匹配词，最后才看高德的分类
+  function bestDishes(p, dishes) {
+    const name = field(p.name);
+    const type = field(p.type);
+    let best = 0;
+    let hits = [];
+    for (const d of dishes) {
+      let score = 0;
+      const main = [d.kw, d.name].filter(Boolean);
+      for (const k of main) if (name.includes(k)) score = Math.max(score, 20 + k.length);
+      for (const k of d.match || []) if (name.includes(k)) score = Math.max(score, 10 + k.length);
+      if (!score) for (const k of [...main, ...(d.match || [])]) if (type.includes(k)) score = Math.max(score, 1 + k.length / 10);
+      if (!score) continue;
+      if (score > best) { best = score; hits = [d]; } else if (score === best) hits.push(d);
+    }
+    return hits;
+  }
+
+  // 把附近的店归到菜里：每家店只归到最像的那一类，不会一家川味火锅同时算进川菜和火锅
   function classify(pois) {
     const dishes = allDishes();
     const byDish = new Map();
     let matched = 0;
     for (const p of pois) {
-      const text = field(p.name) + ' ' + field(p.type);
-      let hit = false;
-      for (const d of dishes) {
-        const keys = [d.kw, d.name, ...(d.match || [])].filter(Boolean);
-        if (!keys.some((k) => text.includes(k))) continue;
+      const hits = bestDishes(p, dishes);
+      if (!hits.length) continue;
+      matched++;
+      for (const d of hits) {
         if (!byDish.has(d.name)) byDish.set(d.name, []);
         byDish.get(d.name).push(p);
-        hit = true;
       }
-      if (hit) matched++;
     }
     return { byDish, matched };
   }
@@ -793,12 +836,13 @@
         const pages = shared ? SHARED_SCAN_PAGES : SCAN_PAGES;
         if (shared) countScan();
         setScanInfo('正在搜 ' + fmtDist(radius) + '内的餐厅…');
-        pois = await searchAllNearby(loc.center, radius, pages);
+        const progress = (n) => setScanInfo('正在搜附近的餐厅… 已找到 ' + n + ' 家');
+        pois = await searchAllNearby(loc.center, radius, pages, progress);
         result = classify(pois);
         if (result.byDish.size < MIN_KINDS && radius < 5000) {
           radius = Math.min(radius * 2, 5000);
           setScanInfo('附近吃的不多，扩大到 ' + fmtDist(radius) + ' 再找找…');
-          pois = await searchAllNearby(loc.center, radius, pages);
+          pois = await searchAllNearby(loc.center, radius, pages, progress);
           result = classify(pois);
         }
         scanCache = { key: cacheKey, t: Date.now(), loc, radius, pois };
@@ -814,7 +858,7 @@
         scan.status = 'done';
         setScanInfo((loc.approx ? '没拿到精确位置，按「' + (loc.city || '所在城市') + '」中心估算 · ' : '')
           + '按离你最近的 ' + pois.length + ' 家餐厅（约 ' + fmtDist(farthest || radius) + '内）分出 ' + result.byDish.size + ' 类'
-          + ' · 字越大越常见 · 点菜名直接看附近的店'
+          + ' · 数字是认出的店数，点菜名会再搜一遍、更新成准确的数'
           + (shared && !cached ? ' · 今天还能扫 ' + Math.max(0, dailyLimit(cfg) - scansUsed()) + ' 次' : ''));
       }
     } catch (err) {
@@ -838,13 +882,23 @@
       address: field(p.address),
       location: p.location,
       distance: Number(p.distance) || 0,
+      tel: field(p.tel).split(';')[0].trim(),
       rating: num(p.biz_ext && p.biz_ext.rating),
       cost: num(p.biz_ext && p.biz_ext.cost),
     }));
 
     let pool = shops.filter((s) => s.rating == null || s.rating >= MIN_RATING);
     if (!pool.length) pool = shops;
-    pool.excluded = shops.length - pool.length;
+    const excluded = shops.length - pool.length;
+    // 设了人均上限：超预算的店不推荐（没标人均的店留着）；全都超了就照常推荐，并提示一下
+    let overBudget = 0;
+    if (state.budget) {
+      const ok = pool.filter((s) => s.cost == null || s.cost <= state.budget);
+      overBudget = pool.length - ok.length;
+      if (ok.length) pool = ok; else overBudget = -1;
+    }
+    pool.excluded = excluded;
+    pool.overBudget = overBudget;
 
     const costs = pool.map((s) => s.cost).filter((c) => c != null);
     const minC = Math.min(...costs);
@@ -986,6 +1040,7 @@
     if (!found.pois.length) { showNoKeyResult(dish); setStatus('附近 ' + fmtDist(scan.radius) + '内没找到' + dish.name + '，可以去高德再搜搜'); return; }
     run.shops = rankShops(found.pois, scan.radius, scan.loc.approx);
     run.shops.total = found.total;
+    run.shops.more = found.more;
     run.idx = 0;
     showShop();
   }
@@ -1008,15 +1063,25 @@
     const sample = scan.byDish.get(dish.name) || [];
     let pois = [...sample];
     let total = sample.length;
+    let more = false;
     try {
       const r = await keywordNearby(dish.kw || dish.name, scan.loc.center, scan.radius);
+      // 高德按关键词搜会带出一些不相干的店（比如搜火锅出来烧烤），只留下归类后确实属于这道菜的
+      const dishes = allDishes();
       const seen = new Set(pois.map((p) => p.id));
-      r.pois.forEach((p) => { if (p && p.location && !seen.has(p.id)) { seen.add(p.id); pois.push(p); } });
-      total = Math.max(r.count, pois.length);
+      r.pois.forEach((p) => {
+        if (!p || !p.location || seen.has(p.id)) return;
+        if (!bestDishes(p, dishes).some((d) => d.name === dish.name)) return;
+        seen.add(p.id);
+        pois.push(p);
+      });
+      total = pois.length;
+      more = r.count > r.pois.length; // 高德还有下一页，实际比这里看到的更多
     } catch { /* 专门搜失败（额度、网络），就用扫描时认出来的那几家 */ }
     pois.sort((a, b) => (Number(a.distance) || 0) - (Number(b.distance) || 0));
-    const found = { pois, total };
+    const found = { pois, total, more };
     if (scan.dishCache) scan.dishCache.set(dish.name, found);
+    updateWordCount(dish.name);
     return found;
   }
 
@@ -1084,7 +1149,8 @@
       el('span', { class: 'r-icon', 'aria-hidden': 'true', text: r.icon }),
       el('span', { text: r.text }),
     )));
-    $('shop-addr').textContent = s.address;
+    $('shop-addr').replaceChildren(s.address,
+      s.tel ? el('a', { class: 'shop-tel', href: 'tel:' + s.tel.replace(/[^\d+-]/g, ''), text: '📞 打电话问问' }) : '');
     $('shop').hidden = false;
 
     const nav = $('btn-nav');
@@ -1097,8 +1163,10 @@
     const left = run.shops.length - run.idx - 1;
     const parts = [];
     const total = run.shops.total || run.shops.length;
-    parts.push(fmtDist(scan.radius) + '内共 ' + total + ' 家' + run.dish.name);
+    parts.push(fmtDist(scan.radius) + '内' + (run.shops.more ? '至少 ' : '共 ') + total + ' 家' + run.dish.name);
     if (run.shops.excluded) parts.push('排除了 ' + run.shops.excluded + ' 家评分低的');
+    if (run.shops.overBudget > 0) parts.push(run.shops.overBudget + ' 家超过人均 ¥' + state.budget + '，没推荐');
+    if (run.shops.overBudget === -1) parts.push('附近这类店都超过人均 ¥' + state.budget + '，先给你看最合适的');
     parts.push(left > 0 ? '还有 ' + left + ' 家可换' : '这是最后一家，再点「换一家」会换个菜');
     setStatus(parts.join(' · '));
     const all = el('a', { class: 'see-all', href: amapSearchUrl(run.dish.kw || run.dish.name, scan.loc), target: '_blank', rel: 'noopener', text: '在高德看全部 ›' });
@@ -1124,11 +1192,13 @@
     map.setFitView([meMarker, shopMarker], false, [50, 50, 50, 50], 17);
   }
 
-  // 换掉当前的菜：从词云里消失，再抽一道
+  // 换掉当前的菜：标签留在词云里（变淡），再抽一道；一起选的时候才真的拿掉
   function dropCurrentDish() {
     if (!run.dish) return;
     tried().add(run.dish.name);
-    vanish(run.dish.name);
+    if (inGroup()) { vanish(run.dish.name); return; }
+    const n = cloudWords.get(run.dish.name);
+    if (n) n.classList.add('seen');
   }
 
   function nextShop() {
@@ -1902,6 +1972,7 @@
   /* ---------- 初始化 ---------- */
   function init() {
     $('btn-start').addEventListener('click', decide);
+    $('btn-close-result').addEventListener('click', closeResult);
     $('btn-next-shop').addEventListener('click', nextShop);
     $('btn-next-dish').addEventListener('click', nextDish);
     $('btn-reset').addEventListener('click', resetTried);
@@ -1975,6 +2046,14 @@
     radius.addEventListener('change', () => {
       state.radius = Number(radius.value);
       store.set('radius', state.radius);
+    });
+
+    const budget = $('budget');
+    budget.value = String(state.budget);
+    if (!budget.value) budget.value = '0';
+    budget.addEventListener('change', () => {
+      state.budget = Number(budget.value);
+      store.set('budget', state.budget);
     });
 
     const avoid = $('avoid-recent');

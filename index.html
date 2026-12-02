@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="今天吃什么">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <link rel="stylesheet" href="style.css?v=67">
+  <link rel="stylesheet" href="style.css?v=68">
 </head>
 <body>
   <header class="topbar">
@@ -59,6 +59,7 @@
           <span>分享</span>
         </button>
         <button class="fav-btn" id="btn-fav" type="button" aria-pressed="false" aria-label="收藏">☆</button>
+        <button class="tool-btn close-btn" id="btn-close-result" type="button" aria-label="关闭，回到词云">✕</button>
       </div>
       <div class="dish">
         <div class="dish-emoji" id="dish-emoji">🤔</div>
@@ -172,6 +173,16 @@
           <option value="2000">2 公里</option>
           <option value="3000">3 公里</option>
           <option value="5000">5 公里</option>
+        </select>
+      </label>
+      <label class="inline">人均不超过
+        <select id="budget">
+          <option value="0">不限</option>
+          <option value="30">¥30</option>
+          <option value="50">¥50</option>
+          <option value="80">¥80</option>
+          <option value="120">¥120</option>
+          <option value="200">¥200</option>
         </select>
       </label>
       <label class="check"><input type="checkbox" id="avoid-recent"> 避开最近 3 天吃过的菜</label>
@@ -308,10 +319,10 @@
 
   <!-- config.js 不在仓库里（见 config.example.js），不存在也能正常运行 -->
   <script src="config.js"></script>
-  <script src="dishes.js?v=67"></script>
-  <script src="recipes.js?v=67"></script>
-  <script src="smart.js?v=67"></script>
-  <script src="sound.js?v=67"></script>
-  <script src="app.js?v=67"></script>
+  <script src="dishes.js?v=68"></script>
+  <script src="recipes.js?v=68"></script>
+  <script src="smart.js?v=68"></script>
+  <script src="sound.js?v=68"></script>
+  <script src="app.js?v=68"></script>
 </body>
 </html>

@@ -1049,3 +1049,14 @@ footer .contact a { color: inherit; }
 @media (hover: hover) {
   .stage:not(.has-result) .word:hover { background: var(--chip); }
 }
+
+/* 换过的菜：标签留着，只是变淡 */
+.stage .word.seen { opacity: .38; }
+.stage .word.seen.chosen { opacity: 1; }
+
+/* 结果卡片右上角的关闭按钮 */
+.stage .hero .card-tools .close-btn { font-size: 18px; width: 36px; justify-content: center; color: var(--muted); }
+.shop-tel { display: inline-block; margin-left: 8px; color: var(--accent); text-decoration: none; font-weight: 600; white-space: nowrap; }
+@media (max-width: 600px) {
+  .stage .hero .card-tools .close-btn { position: absolute; top: 2px; right: 2px; z-index: 3; background: var(--chip); width: 34px; height: 34px; font-size: 16px; }
+}
